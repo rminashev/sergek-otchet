@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Отчёт о монтаже</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+body{margin:0;padding:16px;font:16px system-ui,sans-serif;background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#17212b)}
+label{display:block;margin:0 0 14px}
+input,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:12px;margin-top:4px;border-radius:8px;border:1px solid #8a9aa9}
+button{border:0;margin-bottom:14px;background:var(--tg-theme-button-color,#1769aa);color:var(--tg-theme-button-text-color,#fff)}
+</style>
+</head>
+<body>
+<label>Номер объекта<input id="code" placeholder="TURKLU0177" autocapitalize="characters"></label>
+<button id="load">Открыть объект</button>
+<div id="form" hidden>
+  <label>Адрес<textarea id="address" rows="2"></textarea></label>
+  <h3>Расход материала</h3>
+  <p>Значения подставлены из таблицы. Проверьте каждое.</p>
+  <div id="items"></div>
+  <label>Серийные номера (камеры по порядку списка, затем коммутатор; по одному в строке)<textarea id="serials" rows="5"></textarea></label>
+  <label>Схема расположения камер<input id="scheme" type="file" accept="image/*"></label>
+  <label>Фото объекта (до 10)<input id="photos" type="file" accept="image/*" multiple></label>
+  <button id="send">Отправить и создать паспорт</button>
+</div>
+<p id="status" role="status"></p>
+<script>
+const URL_GAS = 'https://script.google.com/macros/s/AKfycbwjwohJkzO2zo2JSR2EInATnCnylXyCKpUa-PnZB-IUEeIXDYSWm2JCFp8Zi5cTaMsPMQ/exec';
+const tg = window.Telegram.WebApp; tg.ready(); tg.expand();
+const $ = id => document.getElementById(id);
+const say = t => $('status').textContent = t;
+let code = '', reportId = '';
+
+async function api(data) {
+  const res = await fetch(URL_GAS, {method: 'POST', body: JSON.stringify({initData: tg.initData, ...data})});
+  const out = await res.json();
+  if (!out.ok) throw new Error(out.error);
+  return out;
+}
+
+async function shrink(file) {
+  const img = await createImageBitmap(file);
+  const s = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = img.width * s; c.height = img.height * s;
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+}
+
+$('code').oninput = () => $('form').hidden = true;
+
+$('load').onclick = async () => {
+  $('load').disabled = true; say('Загружаю...');
+  try {
+    code = $('code').value.trim().toUpperCase();
+    const out = await api({action: 'load', code});
+    $('address').value = out.address;
+    $('items').textContent = '';
+    out.items.forEach(x => {
+      const label = document.createElement('label');
+      label.textContent = x.name + ', ' + x.unit;
+      const input = document.createElement('input');
+      input.inputMode = 'decimal'; input.value = x.qty;
+      label.append(input); $('items').append(label);
+    });
+    $('serials').value = ''; $('scheme').value = ''; $('photos').value = '';
+    reportId = code + Date.now();
+    $('form').hidden = false;
+    say(out.exists ? 'Объект найден.' : 'Новый объект: значения взяты из последней строки.');
+  } catch (e) { say('Ошибка: ' + e.message); }
+  $('load').disabled = false;
+};
+
+$('send').onclick = async () => {
+  const scheme = [...$('scheme').files], photos = [...$('photos').files];
+  if (!$('address').value.trim()) return say('Укажите адрес.');
+  if (!scheme.length || !photos.length || photos.length > 10) return say('Добавьте схему и от 1 до 10 фото.');
+  $('send').disabled = true; say('Отправляю, не закрывайте форму...');
+  try {
+    const data = {action: 'save', code, reportId, address: $('address').value,
+      qty: [...document.querySelectorAll('#items input')].map(i => i.value.trim()),
+      serials: $('serials').value.split('\n').map(s => s.trim()),
+      scheme: [await shrink(scheme[0])], photos: []};
+    for (const f of photos) data.photos.push(await shrink(f));
+    await api(data);
+    $('form').hidden = true; say('Отчёт записан, паспорт создан.');
+  } catch (e) { say('Не отправлено: ' + e.message); }
+  $('send').disabled = false;
+};
+</script>
+</body>
+</html>
